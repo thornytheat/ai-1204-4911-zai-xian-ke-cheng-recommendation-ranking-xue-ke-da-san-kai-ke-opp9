@@ -1,0 +1,68 @@
+{
+  "policy_version": "2026.12.course-rank-v1",
+  "skill_matcher": {
+    "propensity_floor": 0.08,
+    "max_ips_weight": 12.0,
+    "prereq_gap_penalty": 0.35,
+    "default_skill_prior": 0.25,
+    "mastery_decay_half_life_days": 180.0
+  },
+  "completion_calibrator": {
+    "default_temperature": 1.35,
+    "temp_search_low": 0.25,
+    "temp_search_high": 4.5,
+    "ece_bins": 10,
+    "ood_zscore_threshold": 3.5,
+    "ood_fallback_probability": 0.12,
+    "known_subjects": [
+      "mathematics",
+      "computer_science",
+      "data_engineering",
+      "economics",
+      "product_design",
+      "applied_physics",
+      "english_writing"
+    ],
+    "feature_means": {
+      "prereq_readiness": 0.68,
+      "course_hours": 24.0,
+      "weekly_commitment_ratio": 0.85
+    },
+    "feature_stds": {
+      "prereq_readiness": 0.18,
+      "course_hours": 10.0,
+      "weekly_commitment_ratio": 0.35
+    }
+  },
+  "enrollment_clock": {
+    "urgent_horizon_hours": 48.0,
+    "soft_horizon_hours": 240.0,
+    "decay_rate_lambda": 0.028,
+    "deadline_boost_cap": 0.42,
+    "grace_alert_hours": 6.0
+  },
+  "instructor_fatigue": {
+    "lookback_hours": 72.0,
+    "soft_exposure_cap": 2,
+    "hard_exposure_cap": 4,
+    "penalty_per_exposure": 0.16,
+    "min_seat_buffer": 0
+  },
+  "slot_optimizer": {
+    "default_slate_size": 6,
+    "newcomer_share": "0.35",
+    "established_share": "0.65",
+    "max_per_cohort_slots": 1,
+    "weight_completion": 0.48,
+    "weight_skill_match": 0.24,
+    "weight_urgency": 0.20,
+    "weight_fatigue_penalty": 0.22
+  },
+  "subject_diversity": {
+    "window_size": 3,
+    "max_per_window": 1,
+    "max_per_slate_subject": 2,
+    "novelty_bonus": 0.04,
+    "eval_top_k": 6
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "reference_now_ts": 1796376000,
+  "extreme_logit_case": {
+    "cohort_id": "COH-EXTREME-400",
+    "subject": "computer_science",
+    "head_logits_high": [400.0, 398.5, 401.2, 395.0],
+    "head_logits_low": [-400.0, -402.0, -399.5, -405.0],
+    "prereq_readiness": 0.72,
+    "course_hours": 24.0,
+    "weekly_commitment_ratio": 0.80
+  },
+  "ood_unknown_subject_case": {
+    "cohort_id": "COH-OOD-ASTRO",
+    "subject": "quantum_astrology_unknown",
+    "head_logits": [3.2, 2.9, 3.0, 2.8],
+    "prereq_readiness": 0.70,
+    "course_hours": 22.0,
+    "weekly_commitment_ratio": 0.85
+  },
+  "future_completion_leak_case": {
+    "learner_id": "LRN-LEAK-01",
+    "request_ts": 1796376000,
+    "skill_events": [
+      {"skill": "python_core", "score": 0.45, "completed_at_ts": 1796000000},
+      {"skill": "python_core", "score": 0.99, "completed_at_ts": 1796462400},
+      {"skill": "distributed_db", "score": 0.98, "completed_at_ts": 1796548800}
+    ],
+    "prerequisites": {"python_core": 0.8, "distributed_db": 0.75}
+  },
+  "closed_and_full_cohorts_case": {
+    "request_id": "REQ-DEGRADED-EMPTY",
+    "learner_id": "LRN-EMPTY-01",
+    "request_ts": 1796376000,
+    "requested_slots": 4,
+    "candidate_cohort_ids": ["COH-DE-302", "COH-PHYS-701"],
+    "positive_cohort_ids": []
+  },
+  "batch_invariance_case": {
+    "target_candidate": {
+      "cohort_id": "COH-CS-103",
+      "subject": "computer_science",
+      "head_logits": [1.52, 1.14, 1.21, 0.70],
+      "prereq_readiness": 0.78,
+      "course_hours": 24.0,
+      "weekly_commitment_ratio": 0.75
+    },
+    "padding_candidates": [
+      {"cohort_id": "PAD-1", "subject": "mathematics", "head_logits": [-12.0, -10.0, -9.0, -8.0], "prereq_readiness": 0.2, "course_hours": 60.0, "weekly_commitment_ratio": 2.4, "is_padding": true},
+      {"cohort_id": "PAD-2", "subject": "economics", "head_logits": [15.0, 14.0, 13.0, 12.0], "prereq_readiness": 0.99, "course_hours": 4.0, "weekly_commitment_ratio": 0.1, "is_padding": true},
+      {"cohort_id": "PAD-3", "subject": "english_writing", "head_logits": [0.0, 0.0, 0.0, 0.0], "prereq_readiness": 0.5, "course_hours": 20.0, "weekly_commitment_ratio": 0.5, "is_padding": true},
+      {"cohort_id": "PAD-4", "subject": "product_design", "head_logits": [6.5, 5.5, 4.5, 3.5], "prereq_readiness": 0.85, "course_hours": 12.0, "weekly_commitment_ratio": 0.3, "is_padding": true},
+      {"cohort_id": "PAD-5", "subject": "data_engineering", "head_logits": [-4.0, -3.5, -2.5, -1.5], "prereq_readiness": 0.35, "course_hours": 45.0, "weekly_commitment_ratio": 1.6, "is_padding": true}
+    ]
+  }
+}

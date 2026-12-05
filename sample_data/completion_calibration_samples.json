@@ -1,0 +1,28 @@
+{
+  "calibration_pairs": [
+    {"logit": 3.4, "completed": 1},
+    {"logit": 3.1, "completed": 1},
+    {"logit": 2.9, "completed": 0},
+    {"logit": 2.6, "completed": 1},
+    {"logit": 2.4, "completed": 1},
+    {"logit": 2.2, "completed": 0},
+    {"logit": 1.9, "completed": 1},
+    {"logit": 1.7, "completed": 0},
+    {"logit": 1.5, "completed": 1},
+    {"logit": 1.2, "completed": 1},
+    {"logit": 1.0, "completed": 0},
+    {"logit": 0.7, "completed": 1},
+    {"logit": 0.4, "completed": 0},
+    {"logit": 0.1, "completed": 1},
+    {"logit": -0.3, "completed": 0},
+    {"logit": -0.7, "completed": 1},
+    {"logit": -1.1, "completed": 0},
+    {"logit": -1.5, "completed": 0},
+    {"logit": -1.9, "completed": 1},
+    {"logit": -2.3, "completed": 0},
+    {"logit": -2.8, "completed": 0},
+    {"logit": -3.2, "completed": 0},
+    {"logit": 2.8, "completed": 0},
+    {"logit": -2.6, "completed": 1}
+  ]
+}

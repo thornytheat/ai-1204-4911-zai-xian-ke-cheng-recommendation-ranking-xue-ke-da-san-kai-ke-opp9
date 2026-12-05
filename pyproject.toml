@@ -1,0 +1,18 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "course-feed-ranker"
+version = "0.1.0"
+description = "Online course recommendation fine ranking, countdown urgency decay, seat conservation, and subject diversity reranking engine using Python 3.11 stdlib only."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+course-feed-ranker = "course_feed_ranker.cli:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

@@ -1,0 +1,67 @@
+{
+  "requests": [
+    {
+      "request_id": "REQ-20261204-001",
+      "learner_id": "LRN-8801",
+      "request_ts": 1796376000,
+      "requested_slots": 6,
+      "weekly_available_hours": 6.0,
+      "preferred_subjects": ["computer_science", "data_engineering", "mathematics"],
+      "skill_events": [
+        {"skill": "python_core", "score": 0.84, "completed_at_ts": 1795500000},
+        {"skill": "data_structures", "score": 0.76, "completed_at_ts": 1795700000},
+        {"skill": "linear_algebra", "score": 0.72, "completed_at_ts": 1795800000},
+        {"skill": "sql_modeling", "score": 0.78, "completed_at_ts": 1796100000},
+        {"skill": "probability", "score": 0.68, "completed_at_ts": 1796200000},
+        {"skill": "calculus", "score": 0.66, "completed_at_ts": 1795300000},
+        {"skill": "linux_ops", "score": 0.58, "completed_at_ts": 1796250000}
+      ],
+      "interaction_logs": [
+        {"subject": "computer_science", "course_id": "CRS-CS-ALG", "position": 1, "propensity": 0.85, "reward": 1.0, "event_ts": 1796280000},
+        {"subject": "computer_science", "course_id": "CRS-CS-RANK", "position": 6, "propensity": 0.14, "reward": 1.0, "event_ts": 1796290000},
+        {"subject": "data_engineering", "course_id": "CRS-DE-STRM", "position": 5, "propensity": 0.18, "reward": 1.0, "event_ts": 1796300000},
+        {"subject": "mathematics", "course_id": "CRS-MATH-OPT", "position": 4, "propensity": 0.24, "reward": 0.8, "event_ts": 1796310000},
+        {"subject": "economics", "course_id": "CRS-ECON-EXP", "position": 2, "propensity": 0.62, "reward": 0.4, "event_ts": 1796320000}
+      ],
+      "candidate_cohort_ids": [
+        "COH-CS-101",
+        "COH-CS-102",
+        "COH-CS-103",
+        "COH-MATH-201",
+        "COH-DE-301",
+        "COH-ECON-401",
+        "COH-PD-501",
+        "COH-ENG-601",
+        "COH-DE-302",
+        "COH-PHYS-701"
+      ],
+      "positive_cohort_ids": ["COH-CS-103", "COH-DE-301", "COH-MATH-201", "COH-PD-501"]
+    },
+    {
+      "request_id": "REQ-20261204-002",
+      "learner_id": "LRN-8802",
+      "request_ts": 1796376000,
+      "requested_slots": 4,
+      "weekly_available_hours": 4.5,
+      "preferred_subjects": ["economics", "product_design", "english_writing"],
+      "skill_events": [
+        {"skill": "probability", "score": 0.79, "completed_at_ts": 1795600000},
+        {"skill": "sql_modeling", "score": 0.74, "completed_at_ts": 1795900000},
+        {"skill": "python_core", "score": 0.62, "completed_at_ts": 1796000000}
+      ],
+      "interaction_logs": [
+        {"subject": "economics", "course_id": "CRS-ECON-EXP", "position": 3, "propensity": 0.35, "reward": 1.0, "event_ts": 1796250000},
+        {"subject": "product_design", "course_id": "CRS-PD-METRIC", "position": 5, "propensity": 0.16, "reward": 1.0, "event_ts": 1796260000},
+        {"subject": "english_writing", "course_id": "CRS-ENG-TECH", "position": 2, "propensity": 0.58, "reward": 0.7, "event_ts": 1796270000}
+      ],
+      "candidate_cohort_ids": [
+        "COH-ECON-401",
+        "COH-PD-501",
+        "COH-ENG-601",
+        "COH-DE-301",
+        "COH-CS-101"
+      ],
+      "positive_cohort_ids": ["COH-ECON-401", "COH-PD-501"]
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "exposures": [
+    {"learner_id": "LRN-8801", "instructor_id": "INS-CHEN", "cohort_id": "COH-CS-101", "exposed_ts": 1796340000, "request_id": "REQ-HIST-101"},
+    {"learner_id": "LRN-8801", "instructor_id": "INS-CHEN", "cohort_id": "COH-CS-102", "exposed_ts": 1796350000, "request_id": "REQ-HIST-102"},
+    {"learner_id": "LRN-8801", "instructor_id": "INS-CHEN", "cohort_id": "COH-CS-101", "exposed_ts": 1796360000, "request_id": "REQ-HIST-103"},
+    {"learner_id": "LRN-8801", "instructor_id": "INS-CHEN", "cohort_id": "COH-CS-102", "exposed_ts": 1796370000, "request_id": "REQ-HIST-104"},
+    {"learner_id": "LRN-8801", "instructor_id": "INS-LIN", "cohort_id": "COH-MATH-201", "exposed_ts": 1796330000, "request_id": "REQ-HIST-105"},
+    {"learner_id": "LRN-8801", "instructor_id": "INS-ZHAO", "cohort_id": "COH-DE-301", "exposed_ts": 1796000000, "request_id": "REQ-HIST-OLD"},
+    {"learner_id": "LRN-8802", "instructor_id": "INS-WU", "cohort_id": "COH-ECON-401", "exposed_ts": 1796355000, "request_id": "REQ-HIST-201"}
+  ]
+}

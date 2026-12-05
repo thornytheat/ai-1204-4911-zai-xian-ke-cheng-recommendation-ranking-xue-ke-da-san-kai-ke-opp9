@@ -1,0 +1,3 @@
+# Pure Python 3.11 standard library project.
+# Zero third-party runtime or test dependencies required.
+# Verified with stdlib-only modules: sqlite3, http.server, decimal, math, json, dataclasses, unittest.

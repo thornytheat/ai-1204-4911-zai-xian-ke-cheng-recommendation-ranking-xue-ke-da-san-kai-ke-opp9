@@ -1,0 +1,20 @@
+services:
+  course-feed-ranker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: course-feed-ranker-4911
+    ports:
+      - "18211:8000"
+    environment:
+      COURSE_RANKER_HOST: "0.0.0.0"
+      COURSE_RANKER_PORT: "8000"
+      COURSE_RANKER_POLICY: "/app/configs/course_rank_policy.json"
+      COURSE_RANKER_DB: "/app/data/course_rank_ledger.sqlite3"
+      COURSE_RANKER_RECEIPT_DIR: "/app/data/receipts"
+    volumes:
+      - course_ranker_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  course_ranker_data:
