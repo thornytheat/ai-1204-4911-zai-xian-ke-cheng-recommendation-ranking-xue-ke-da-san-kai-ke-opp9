@@ -1,0 +1,98 @@
+{
+  "schema_version": "2026-W49-waitlist-v1",
+  "description": "班级候补队列与余座入口的递补裁定请求样例。所有写操作均支持 idempotency_key（或请求头 Idempotency-Key）；同号重试返回首次回执。时间戳为 Unix 秒，判定边界为 now_ts >= close_ts 即已截止。",
+  "reference_now_ts": 1796376100,
+  "examples": [
+    {
+      "name": "join_waitlist",
+      "method": "POST",
+      "path": "/api/v1/waitlist/join",
+      "body": {
+        "cohort_id": "COH-DE-302",
+        "learner_id": "LEARNER-WL-001",
+        "now_ts": 1796376100,
+        "idempotency_key": "JOIN-COH-DE-302-L001"
+      }
+    },
+    {
+      "name": "drop_immediate_promote",
+      "method": "POST",
+      "path": "/api/v1/waitlist/drop",
+      "body": {
+        "cohort_id": "COH-DE-302",
+        "learner_id": "LEARNER-ENROLLED-007",
+        "now_ts": 1796376200,
+        "policy_mode": "IMMEDIATE_PROMOTE",
+        "idempotency_key": "DROP-COH-DE-302-E007"
+      },
+      "expected_ruling": "PROMOTED_NEXT",
+      "note": "退班 + 队首递补在同一 SQLite 事务内完成；响应 drop_adjudication.promotion 为带 receipt_hash 的 WPR 回执。"
+    },
+    {
+      "name": "drop_hold_for_confirmation",
+      "method": "POST",
+      "path": "/api/v1/waitlist/drop",
+      "body": {
+        "cohort_id": "COH-CS-103",
+        "learner_id": "LEARNER-ENROLLED-011",
+        "now_ts": 1796376200,
+        "policy_mode": "HOLD_CONFIRM",
+        "idempotency_key": "DROP-COH-CS-103-E011"
+      },
+      "expected_ruling": "HELD_PENDING_CONFIRM"
+    },
+    {
+      "name": "confirm_held_release",
+      "method": "POST",
+      "path": "/api/v1/waitlist/hold/confirm",
+      "body": {
+        "hold_id": "HLD-<drop_response.hold.hold_id>",
+        "now_ts": 1796376900,
+        "idempotency_key": "CONFIRM-HLD-0001"
+      },
+      "expected_ruling": "PROMOTED_AFTER_CONFIRM"
+    },
+    {
+      "name": "revoke_late_drop_after_promotion",
+      "method": "POST",
+      "path": "/api/v1/waitlist/drop-revoke",
+      "body": {
+        "cohort_id": "COH-DE-302",
+        "learner_id": "LEARNER-ENROLLED-007",
+        "now_ts": 1796380000,
+        "idempotency_key": "REVOKE-DROP-COH-DE-302-E007"
+      },
+      "expected_ruling": "PROMOTION_FINAL_REQUEUED_TAIL",
+      "note": "原递补回执不可回滚；原退班学员排到队尾，既有下一位候补序号不变。"
+    },
+    {
+      "name": "remaining_seat_entry_with_promotion",
+      "method": "POST",
+      "path": "/api/v1/waitlist/seat-entry",
+      "body": {
+        "cohort_id": "COH-CS-102",
+        "delta_seats": 2,
+        "expected_version": 7,
+        "now_ts": 1796376300,
+        "trigger_promotion": true,
+        "idempotency_key": "SEAT-ENTRY-COH-CS-102-001"
+      }
+    },
+    {
+      "name": "mark_cohort_cancelled",
+      "method": "POST",
+      "path": "/api/v1/cohorts/status",
+      "body": {
+        "cohort_id": "COH-PHYS-701",
+        "cohort_status": "CANCELLED",
+        "now_ts": 1796376000
+      }
+    },
+    {
+      "name": "verify_promotion_receipt",
+      "method": "GET",
+      "path": "/api/v1/waitlist/receipts/verify?receipt_id=WPR-COH-DE-302-0001",
+      "body": null
+    }
+  ]
+}

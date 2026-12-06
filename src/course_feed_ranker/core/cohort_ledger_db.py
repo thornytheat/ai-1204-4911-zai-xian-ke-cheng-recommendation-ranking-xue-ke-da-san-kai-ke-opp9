@@ -95,6 +95,34 @@ class CohortLedgerDB:
         finally:
             conn.close()
 
+    @contextmanager
+    def immediate_transaction(self) -> Iterator[sqlite3.Connection]:
+        """Open a write transaction guarded by ``BEGIN IMMEDIATE``.
+
+        Acquires the SQLite reserved write lock up front so concurrent
+        drop / promotion / seat-entry critical sections are serialized at
+        the database layer.  Every state transition inside the yielded
+        connection is atomic; callers must not open other connections that
+        write while the block is active.
+        """
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        conn.execute("PRAGMA busy_timeout=8000;")
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            yield conn
+            conn.execute("COMMIT;")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK;")
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            conn.close()
+
     def _init_schema(self) -> None:
         with self._connect() as conn:
             conn.executescript(
@@ -171,6 +199,127 @@ class CohortLedgerDB:
                     export_path TEXT NOT NULL,
                     created_ts INTEGER NOT NULL
                 );
+
+                -- M8 waitlist_promotion: per-cohort learner enrollment lifecycle.
+                -- One row per (cohort, learner); status transitions are auditable
+                -- through seat_flow_ledger / seat_release_events.
+                CREATE TABLE IF NOT EXISTS cohort_enrollments (
+                    enrollment_id TEXT PRIMARY KEY,
+                    cohort_id TEXT NOT NULL,
+                    learner_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'DIRECT',
+                    promotion_receipt_id TEXT,
+                    drop_event_id TEXT,
+                    enrolled_ts INTEGER NOT NULL,
+                    updated_ts INTEGER NOT NULL,
+                    UNIQUE (cohort_id, learner_id)
+                );
+
+                -- FIFO waitlist queue. queue_seq is the stable per-cohort enqueue
+                -- ordinal and is never rewritten by promotions or retries.
+                CREATE TABLE IF NOT EXISTS waitlist_entries (
+                    entry_id TEXT PRIMARY KEY,
+                    idempotency_key TEXT UNIQUE,
+                    cohort_id TEXT NOT NULL,
+                    learner_id TEXT NOT NULL,
+                    queue_seq INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    enqueued_ts INTEGER NOT NULL,
+                    promoted_ts INTEGER,
+                    promotion_receipt_id TEXT,
+                    updated_ts INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_waitlist_cohort_seq
+                    ON waitlist_entries (cohort_id, queue_seq);
+                CREATE INDEX IF NOT EXISTS idx_waitlist_cohort_status
+                    ON waitlist_entries (cohort_id, status, queue_seq);
+
+                -- Idempotency journal for every waitlist command carrying a same
+                -- number (idempotency key). Replays return the original result.
+                CREATE TABLE IF NOT EXISTS waitlist_operation_log (
+                    idempotency_key TEXT PRIMARY KEY,
+                    operation TEXT NOT NULL,
+                    request_fingerprint TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    created_ts INTEGER NOT NULL
+                );
+
+                -- Append-only seat release / transfer adjudication ledger.
+                CREATE TABLE IF NOT EXISTS seat_release_events (
+                    release_id TEXT PRIMARY KEY,
+                    idempotency_key TEXT UNIQUE,
+                    cohort_id TEXT NOT NULL,
+                    learner_id TEXT NOT NULL,
+                    enrollment_id TEXT,
+                    event_kind TEXT NOT NULL,
+                    seat_delta INTEGER NOT NULL,
+                    policy_mode TEXT NOT NULL,
+                    disposition TEXT NOT NULL,
+                    hold_id TEXT,
+                    promotion_receipt_id TEXT,
+                    source_release_id TEXT,
+                    cohort_version_before INTEGER,
+                    cohort_version_after INTEGER,
+                    remaining_before INTEGER,
+                    remaining_after INTEGER,
+                    occurred_ts INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_ts INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_seat_events_cohort_ts
+                    ON seat_release_events (cohort_id, occurred_ts);
+
+                -- Pending-confirmation holds used by HOLD_CONFIRM adjudication.
+                CREATE TABLE IF NOT EXISTS seat_release_holds (
+                    hold_id TEXT PRIMARY KEY,
+                    release_id TEXT NOT NULL,
+                    idempotency_key TEXT UNIQUE,
+                    cohort_id TEXT NOT NULL,
+                    learner_id TEXT NOT NULL,
+                    seat_count INTEGER NOT NULL DEFAULT 1,
+                    status TEXT NOT NULL,
+                    policy_mode TEXT NOT NULL,
+                    hold_deadline_ts INTEGER,
+                    created_ts INTEGER NOT NULL,
+                    resolved_ts INTEGER,
+                    resolution_detail TEXT,
+                    promotion_receipt_id TEXT
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_holds_cohort_status
+                    ON seat_release_holds (cohort_id, status);
+
+                -- Verifiable, hash-chained promotion receipts (the 递补回执).
+                CREATE TABLE IF NOT EXISTS waitlist_promotion_receipts (
+                    receipt_id TEXT PRIMARY KEY,
+                    idempotency_key TEXT UNIQUE,
+                    receipt_no INTEGER NOT NULL,
+                    cohort_id TEXT NOT NULL,
+                    entry_id TEXT NOT NULL,
+                    learner_id TEXT NOT NULL,
+                    queue_seq INTEGER NOT NULL,
+                    source_release_id TEXT,
+                    source_kind TEXT NOT NULL,
+                    policy_mode TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    remaining_before INTEGER NOT NULL,
+                    remaining_after INTEGER NOT NULL,
+                    cohort_version_before INTEGER NOT NULL,
+                    cohort_version_after INTEGER NOT NULL,
+                    prev_receipt_id TEXT,
+                    prev_receipt_hash TEXT,
+                    receipt_hash TEXT NOT NULL,
+                    issued_ts INTEGER NOT NULL,
+                    receipt_json TEXT NOT NULL,
+                    created_ts INTEGER NOT NULL,
+                    UNIQUE (cohort_id, receipt_no)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_wpr_cohort_no
+                    ON waitlist_promotion_receipts (cohort_id, receipt_no);
                 """
             )
             conn.execute(
@@ -327,6 +476,42 @@ class CohortLedgerDB:
                  WHERE cohort_id = ?
                 """,
                 (new_remaining, new_status, current_ver + 1, int(now_ts), cohort_id),
+            )
+            ledger_ver = self._bump_version(conn)
+            updated = conn.execute(
+                "SELECT * FROM cohort_inventory WHERE cohort_id = ?",
+                (cohort_id,),
+            ).fetchone()
+            assert updated is not None
+            return self._row_to_cohort(updated), ledger_ver
+
+    def update_cohort_status(
+        self,
+        cohort_id: str,
+        cohort_status: str,
+        now_ts: int,
+        expected_version: int | None = None,
+    ) -> tuple[CohortInventoryRecord, int]:
+        """Transition a cohort lifecycle status (e.g. CANCELLED/STOPPED/OPEN)."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM cohort_inventory WHERE cohort_id = ?",
+                (cohort_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"Unknown cohort_id: {cohort_id}")
+            current_ver = int(row["version"])
+            if expected_version is not None and current_ver != expected_version:
+                raise LedgerConflictError(
+                    f"Cohort {cohort_id} version mismatch: expected {expected_version}, got {current_ver}"
+                )
+            conn.execute(
+                """
+                UPDATE cohort_inventory
+                   SET cohort_status = ?, version = ?, updated_ts = ?
+                 WHERE cohort_id = ?
+                """,
+                (str(cohort_status), current_ver + 1, int(now_ts), cohort_id),
             )
             ledger_ver = self._bump_version(conn)
             updated = conn.execute(
@@ -504,6 +689,16 @@ class CohortLedgerDB:
             cohort_count = conn.execute("SELECT COUNT(*) FROM cohort_inventory").fetchone()[0]
             receipt_count = conn.execute("SELECT COUNT(*) FROM rank_receipts").fetchone()[0]
             exposure_count = conn.execute("SELECT COUNT(*) FROM instructor_exposure_ledger").fetchone()[0]
+            waitlist_count = conn.execute("SELECT COUNT(*) FROM waitlist_entries").fetchone()[0]
+            waiting_count = conn.execute(
+                "SELECT COUNT(*) FROM waitlist_entries WHERE status = 'WAITING'"
+            ).fetchone()[0]
+            promotion_count = conn.execute(
+                "SELECT COUNT(*) FROM waitlist_promotion_receipts"
+            ).fetchone()[0]
+            hold_count = conn.execute(
+                "SELECT COUNT(*) FROM seat_release_holds WHERE status = 'HELD'"
+            ).fetchone()[0]
             ledger_ver = self.get_ledger_version()
             return {
                 "db_path": str(self.db_path),
@@ -512,4 +707,8 @@ class CohortLedgerDB:
                 "cohort_count": int(cohort_count),
                 "exposure_count": int(exposure_count),
                 "receipt_count": int(receipt_count),
+                "waitlist_entry_count": int(waitlist_count),
+                "waiting_count": int(waiting_count),
+                "promotion_receipt_count": int(promotion_count),
+                "held_release_count": int(hold_count),
             }

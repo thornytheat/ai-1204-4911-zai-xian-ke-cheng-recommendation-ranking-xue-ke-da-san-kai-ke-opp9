@@ -19,6 +19,7 @@ from course_feed_ranker.core.cohort_ledger_db import (
 from course_feed_ranker.course_rank_receipt.contracts import CourseRankRequest
 from course_feed_ranker.course_rank_receipt.service import CourseRankReceiptService
 from course_feed_ranker.learner_skill_matcher.contracts import CourseSkillRequirement
+from course_feed_ranker.waitlist_promotion.scenario import build_waitlist_demo_report
 
 
 def _sample_dir() -> Path:
@@ -226,6 +227,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("cohort", help="Inspect cohort inventory and WAL ledger status.")
 
+    sub.add_parser(
+        "waitlist",
+        help="Run the verifiable waitlist drop/promotion adjudication scenario.",
+    )
+
     rcpt_p = sub.add_parser("receipts", help="List persisted ranking receipts.")
     rcpt_p.add_argument("--limit", type=int, default=10, help="Maximum receipts to list.")
     return parser
@@ -262,6 +268,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "ledger_health": service.ledger_db.health_snapshot(),
                 "cohorts": cohorts,
             }
+    elif args.command == "waitlist":
+        output = build_waitlist_demo_report(args.db or None)
     elif args.command == "receipts":
         with tempfile.TemporaryDirectory(prefix="course_rank_rcpt_") as tmp_dir:
             db_target = args.db or str(Path(tmp_dir) / "receipts.sqlite3")

@@ -31,6 +31,7 @@ SQLite WAL 数据库（`core/cohort_ledger_db.py`）维护全局单调递增的 
 2. `cohort_slot_optimizer` 读取当前可用班级席位余量，执行 Hamilton 最大余额法分配冷启新课（`newcomer`）与常规课（`established`）配额，并将分配计划写入 `slot_allocation_ledger`（递增 `ledger_version`）。
 3. `subject_diversity_cap` 在分配后的可用班级集合上实施学科滑动窗打散（默认窗长 `W=3`，单窗同学科上限 `1`，整榜同学科上限 `2`）。
 4. `course_rank_receipt` 对终排课表执行 6 项守恒核验，回写本次终排产生的讲师曝光记录至 `instructor_exposure_ledger`，随后通过临时文件 + `fsync` + `os.replace` 原子导出 JSON 回执并登记到 `rank_receipts`。
+5. `waitlist_promotion`（M8）复用同一 SQLite WAL 库与 `ledger_version` 单调版本：候补队列、报名生命周期、释放裁定流水、持有记录与哈希链递补回执写入第 6 节定义的新表；其事务使用 `BEGIN IMMEDIATE` 与排名链路的 `_connect` 事务通过 SQLite 写锁 + `busy_timeout` 串行共存。`CourseRankReceiptService.waitlist` 是 M8 的门面实例，`POST /api/v1/cohorts/seats` 的席位变更在提交后驱动 M8 补位扫描。
 
 ## 3. 核心数学与不变量约定
 
@@ -53,6 +54,7 @@ SQLite WAL 数据库（`core/cohort_ledger_db.py`）维护全局单调递增的 
 | `rank --request <path>` | 从指定请求 JSON 执行端到端精排重排 | 单条对账回执 JSON |
 | `cohort` | 查询班级实时余量、版本与窗口信息 | 班级库存与账本健康 JSON |
 | `receipts --limit N` | 列出最近 N 条对账回执 | 回执列表 JSON |
+| `waitlist` | 运行候补退班/补位递补裁定全流程演练（即时递补、待确认、迟到撤销、截止/停开、并发抢座、回执核验） | 含 `ok` 与逐项 `checks` 的 JSON |
 
 ### HTTP API 端点（默认容器端口 `8000`，Compose 映射 `18211`）
 
@@ -64,7 +66,24 @@ SQLite WAL 数据库（`core/cohort_ledger_db.py`）维护全局单调递增的 
 | `GET` | `/api/v1/receipts` | 查询最近对账回执（支持 `?limit=20`） |
 | `POST` | `/api/v1/rank` | 提交学员课单请求并返回完整对账回执 |
 | `POST` | `/api/v1/calibrate` | 提交 `calibration_pairs` 拟合温度并更新生效温度 |
-| `POST` | `/api/v1/cohorts/seats` | 提交 `cohort_id`、`delta_seats` 与可选 `expected_version` 核减/补充席位 |
+| `POST` | `/api/v1/cohorts/seats` | 提交 `cohort_id`、`delta_seats` 与可选 `expected_version` 核减/补充席位；成功后自动触发该班 FIFO 递补，响应携带 `waitlist_promotion` |
+| `POST` | `/api/v1/cohorts/status` | 切换 `cohort_status`（`OPEN/FULL/CANCELLED/STOPPED/SUSPENDED/CLOSED`），停开班不再递补 |
+| `GET` | `/api/v1/waitlist?cohort_id=` | 候补队列快照（稳定 `queue_seq`、当前名次、状态、是否可递补） |
+| `POST` | `/api/v1/waitlist/join` | 加入候补队尾；同 (cohort, learner) 已有 WAITING 条目时返回原位置 |
+| `POST` | `/api/v1/waitlist/cancel` | 取消本人 WAITING 条目（不重排其他候补的稳定序号） |
+| `POST` | `/api/v1/waitlist/enroll` | 余座入口直接占座（条件更新 `remaining_seats>0`，满员 409） |
+| `POST` | `/api/v1/waitlist/drop` | 退班释放名额并按 `policy_mode` 裁定递补 |
+| `POST` | `/api/v1/waitlist/drop-revoke` | 迟到退班撤销裁定（已签发递补不可回滚） |
+| `POST` | `/api/v1/waitlist/hold/confirm` | 确认待确认释放并向队首递补 |
+| `POST` | `/api/v1/waitlist/hold/cancel` | 撤销待确认释放并恢复原报名 |
+| `POST` | `/api/v1/waitlist/holds/expire` | 清扫超过确认期限的持有（按策略递补或放回自由池） |
+| `POST` | `/api/v1/waitlist/promote` | 按当前余量执行一次/批量 FIFO 补位扫描 |
+| `POST` | `/api/v1/waitlist/seat-entry` | 单事务内 `delta_seats` 调座 + 递补（支持 `expected_version`） |
+| `GET` | `/api/v1/waitlist/receipts?cohort_id=&limit=` | 列出哈希链递补回执 |
+| `GET` | `/api/v1/waitlist/receipts/verify?receipt_id=` | 核验单张回执（哈希、前驱链、条目/释放依据联动）；无效返回 422 |
+| `GET` | `/api/v1/waitlist/events` / `/api/v1/waitlist/holds` | 席位释放裁定事件台账 / 待确认持有记录 |
+
+所有 M8 写接口接受同号幂等键：body 的 `idempotency_key`（兼容 `idem_key`、`client_token`、`request_id`、`biz_no`）或请求头 `Idempotency-Key`。同键且请求参数指纹一致时返回首次结果并标记 `replayed=true`；同键不同指纹返回 `409 idempotency_key_conflict`。
 
 ## 5. 数据表结构摘要（SQLite WAL）
 
@@ -74,3 +93,45 @@ SQLite WAL 数据库（`core/cohort_ledger_db.py`）维护全局单调递增的 
 - `instructor_exposure_ledger(exposure_id, learner_id, instructor_id, cohort_id, exposed_ts, request_id)`：讲师滚窗曝光账本
 - `slot_allocation_ledger(allocation_id, request_id, learner_id, ledger_version, requested_slots, allocated_slots, newcomer_quota, established_quota, allocation_json, created_ts)`：槽位分配台账
 - `rank_receipts(receipt_id, request_id, learner_id, ledger_version, conservation_passed, slate_size, receipt_json, export_path, created_ts)`：终排对账回执表
+
+## 6. M8 班级候补队列与递补裁定（`waitlist_promotion`）
+
+### 6.1 裁定策略（名额释放的两种生效方式）
+
+退班在 `cohort_inventory.remaining_seats` 上产生一次 `+1` 释放，并写入 `seat_release_events(event_kind='DROP')`；随后按班级策略 `waitlist_promotion.default_release_policy`（可被单次请求 `policy_mode` 覆盖，接受 `IMMEDIATE`/`RELEASE_FIRST`/`HOLD`/`PENDING_CONFIRM` 等别名）裁定：
+
+1. **`IMMEDIATE_PROMOTE`（默认：释放先对现有候补生效）**：退班、名额 `+1`、队首候补占座 `-1`、条目翻转 `PROMOTED`、报名行 `PROMOTED`、递补回执与事件台账在**同一个 `BEGIN IMMEDIATE` 事务**内提交。释放的名额不可能被并发新学员占走，也不可能补出两次。
+2. **`HOLD_CONFIRM`（保留待确认后再发放）**：退班仅生成 `seat_release_holds(status='HELD')` 与 `disposition='HELD_PENDING_CONFIRM'` 的释放事件，不产生递补回执；席位仍计入 `remaining_seats` 自由池（余座入口/新学员可竞争）。`confirm_hold` 在同一序列化事务内执行队首递补；`revoke_drop`/`cancel_hold` 在确认前撤销则回滚该 `+1` 并把原报名恢复为 `REINSTATED`。持有超过 `hold_deadline_ts` 后由 `expire_holds`（`POST /api/v1/waitlist/holds/expire`）清扫，按 `hold_expiry_action=PROMOTE_NEXT`（默认，超时即向队首递补，回执来源标记 `HOLD_EXPIRY`，持有置 `EXPIRED_PROMOTED`）或 `RELEASE_TO_POOL`（持有置 `EXPIRED_RELEASED`，释放名额留在自由池）处理；清扫只处理 `HELD` 行，天然幂等。
+
+**迟到退班撤销的裁定**（`revoke_drop`）以释放事件的已提交处置为准：
+
+- 释放仍为 `HELD` 且持有记录未决 → `RESTORED_FROM_HOLD`：反向扣回席位、恢复报名、持有置 `CANCELLED_RESTORED`；
+- 释放已产生 `PROMOTED` 回执 → 回执是不可变事实，**不得回滚或改写**：若当前自由池有空位则 `RESTORED_VIA_FREE_SEAT`（用其他空位恢复原学员，原递补回执保留）；否则 `PROMOTION_FINAL_REQUEUED_TAIL`（原退班学员以新的 `queue_seq` 排到队尾，`W2/W3` 等既有候补序号与名次不变）；
+- 释放时队列为空或被截止拦截 → 直接反向 `+1`（`RESTORED_FROM_HOLD`）；若席位已被其他入口消费导致无法反向，则 `SEAT_CONSUMED_REQUEUED_TAIL`。
+
+### 6.2 并发与幂等不变量
+
+- 所有 M8 状态切换均在 `CohortLedgerDB.immediate_transaction()`（`BEGIN IMMEDIATE` + `busy_timeout`）内完成；占座使用条件更新 `UPDATE cohort_inventory SET remaining_seats=remaining_seats-1 ... WHERE cohort_id=? AND remaining_seats>0` 并校验 `rowcount==1`，候补条目使用 `WHERE entry_id=? AND status='WAITING'` 二次认领。SQLite 写锁把并发退班/补位/直接报名串行化。
+- 每个班级的递补回执号 `receipt_no` 单调递增且 `UNIQUE(cohort_id, receipt_no)`；`receipt_id = WPR-<cohort_id>-<receipt_no:04d>`。
+- 幂等日志 `waitlist_operation_log(idempotency_key PRIMARY KEY, request_fingerprint, result_json)` 与业务状态同事务写入：同号同指纹重放原始结果（含原 `receipt_id`/`receipt_hash` 与队列快照，响应 `replayed=true`）；同号不同指纹抛 `IdempotencyKeyConflictError`（HTTP 409）。重试绝不新增条目/回执，也不移动任何候补序号。
+- 截止/停开闸门统一为 `cohort_status ∈ closed_statuses`（默认 `CANCELLED/STOPPED/SUSPENDED/CLOSED/TERMINATED`）或 `now_ts >= close_ts`（半开边界，`now==close_ts` 即已截止）。命中时 `join`/`enroll` 抛 `WaitlistClosedError`（HTTP 409）；退班仍如实记录释放但处置为 `BLOCKED_CLOSED`，补位扫描、`seat_entry` 递补段与 `confirm_hold` 均不签发回执。
+- 守恒：一次“退班+即时递补”对 `remaining_seats` 的净变化为 0；`remaining_seats` 始终满足 `0 <= remaining <= seat_capacity`；每次席位变动都有 `seat_release_events` 流水（`DROP +1` / `DROP_REVOKED -1|0` / `WAITLIST_PROMOTION -1` / `DIRECT_ENROLL -1` / `SEAT_REFILL ±N`）。
+
+### 6.3 可核验递补回执
+
+`waitlist_promotion_receipts` 每行保存完整 `receipt_json` 与 `receipt_hash`：
+
+- `receipt_hash = sha256(canonical_json(回执除 hash 外的全部字段))`，规范序列化使用 `ensure_ascii=False, sort_keys=True, separators=(",",":")`；
+- 同班回执按 `receipt_no` 形成哈希链：每条记录 `prev_receipt_id` 与 `prev_receipt_hash` 指向前一条回执的哈希；
+- `WaitlistPromotionService.verify_receipt(receipt_id)` 重算当前哈希、沿链回溯校验所有前驱节点、核对候补条目 `PROMOTED → receipt_id` 联动且每个条目至多一张回执、核对 `source_release_id` 对应的释放事件回链与班级存在性，返回逐项 `VerificationReport`；任何存储篡改都会使 `valid=false`（HTTP 核验端点对无效回执返回 422）。
+
+### 6.4 M8 数据表
+
+- `cohort_enrollments(enrollment_id PK, cohort_id, learner_id, status[ENROLLED/PROMOTED/REINSTATED/DROPPED], source, promotion_receipt_id, drop_event_id, enrolled_ts, updated_ts, UNIQUE(cohort_id, learner_id))`：班级报名生命周期（种子已占名额可用 `source=SEED/IMPLICIT_SEED` 登记，不改动余量计数）。
+- `waitlist_entries(entry_id PK, idempotency_key UNIQUE, cohort_id, learner_id, queue_seq, status[WAITING/PROMOTED/CANCELLED/EXPIRED], enqueued_ts, promoted_ts, promotion_receipt_id, updated_ts)`：FIFO 队列，`queue_seq` 为同班单调稳定序号，排序索引 `(cohort_id, queue_seq)` 与 `(cohort_id, status, queue_seq)`。
+- `waitlist_operation_log(idempotency_key PK, operation, request_fingerprint, result_json, created_ts)`：同号重试原回执台账。
+- `seat_release_events(release_id PK, idempotency_key UNIQUE, cohort_id, learner_id, enrollment_id, event_kind[DROP/DROP_REVOKED/WAITLIST_PROMOTION/DIRECT_ENROLL/SEAT_REFILL], seat_delta, policy_mode, disposition, hold_id, promotion_receipt_id, source_release_id, cohort_version_before/after, remaining_before/after, occurred_ts, payload_json, created_ts)`：席位释放与裁定流水。
+- `seat_release_holds(hold_id PK, release_id, idempotency_key UNIQUE, cohort_id, learner_id, seat_count, status[HELD/CONFIRMED_PROMOTED/CANCELLED_RESTORED/CANCELLED_SEAT_CONSUMED/BLOCKED_CLOSED/UNFULFILLABLE_NO_SEAT/...], policy_mode, hold_deadline_ts, created_ts, resolved_ts, resolution_detail, promotion_receipt_id)`：待确认持有。
+- `waitlist_promotion_receipts(receipt_id PK, idempotency_key UNIQUE, receipt_no, cohort_id, entry_id, learner_id, queue_seq, source_release_id, source_kind, policy_mode, status, remaining_before/after, cohort_version_before/after, prev_receipt_id, prev_receipt_hash, receipt_hash, issued_ts, receipt_json, created_ts, UNIQUE(cohort_id, receipt_no))`：哈希链递补回执。
+
+公开契约位于 `src/course_feed_ranker/waitlist_promotion/contracts.py`，事务编排位于 `service.py`，纯裁定/哈希函数位于 `promotion_engine.py`，端到端演练位于 `scenario.py`；另有兼容包 `course_feed_ranker.cohort_waitlist` 重新导出同一门面。回归测试：`tests/test_waitlist_promotion.py`（27 个用例）。

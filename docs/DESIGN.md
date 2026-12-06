@@ -22,6 +22,7 @@
 | `instructor_fatigue_guard` | 在 SQLite WAL 中维护讲师滚窗曝光疲劳账本与班级剩余席位/满员状态，实施乐观版本控制与硬上限拦截 | 模块门面 `service.py` | `src/course_feed_ranker/instructor_fatigue_guard/contracts.py` `src/course_feed_ranker/instructor_fatigue_guard/fatigue_ledger_engine.py` `src/course_feed_ranker/instructor_fatigue_guard/service.py` | `tests/test_instructor_fatigue_guard.py` |
 | `cohort_slot_optimizer` | 消费实时班级席位余量与上游打分，以 `Decimal` 最大余额法（Hamilton）守恒分配新课冷启与常规课槽位并写入 SQLite WAL | 模块门面 `service.py` | `src/course_feed_ranker/cohort_slot_optimizer/contracts.py` `src/course_feed_ranker/cohort_slot_optimizer/seat_remainder_solver.py` `src/course_feed_ranker/cohort_slot_optimizer/service.py` | `tests/test_cohort_slot_optimizer.py` |
 | `course_rank_receipt` | 编排全链路精排重排、执行名额与配额守恒跨模块对账、推进讲师曝光账本版本并原子导出 JSON 回执 | 模块门面 `service.py` | `src/course_feed_ranker/course_rank_receipt/contracts.py` `src/course_feed_ranker/course_rank_receipt/reconciliation_audit.py` `src/course_feed_ranker/course_rank_receipt/service.py` | `tests/test_course_rank_receipt.py` |
+| `waitlist_promotion`（M8） | 班级候补 FIFO 队列与余座入口在开课前退班/补位时的递补裁定：即时释放优先 vs 待确认持有双策略、并发同席位不双补、同号重试原回执、截止/停开拦截、哈希链可核验递补回执 | 模块门面 `service.py` | `src/course_feed_ranker/waitlist_promotion/contracts.py` `src/course_feed_ranker/waitlist_promotion/promotion_engine.py` `src/course_feed_ranker/waitlist_promotion/service.py` `src/course_feed_ranker/waitlist_promotion/scenario.py`（兼容别名包 `src/course_feed_ranker/cohort_waitlist/`） | `tests/test_waitlist_promotion.py` |
 
 ## 3. 边界条件与可靠性设计
 
@@ -37,11 +38,14 @@
 | 置信度校准与分布外拒识 | 概率校准与 OOD 拒识：通过 NLL 最小化拟合温度缩放参数降低 ECE | 并对未知学科分类或离群特征 z-score 触发拒识降权 | `src/course_feed_ranker/completion_calibrator/logit_temperature_calibrator.py:99` `src/course_feed_ranker/completion_calibrator/logit_temperature_calibrator.py:174` | `tests/test_completion_calibrator.py::TestCompletionCalibrator::test_temperature_scaling_reduces_nll_and_ece` `tests/test_completion_calibrator.py::TestCompletionCalibrator::test_ood_unknown_subject_abstention` |
 | 多路异构分数融合与位置纠偏 | 历史点击位置偏置纠偏：使用带下限截断与权重上界的自归一化逆倾向加权（SNIPS）估计学科亲和度 | 避免高位曝光偏置压制低位高转化课程 | `src/course_feed_ranker/learner_skill_matcher/prereq_ips_scorer.py:42` | `tests/test_learner_skill_matcher.py::TestLearnerSkillMatcher::test_snips_position_bias_debiasing` `tests/test_learner_skill_matcher.py::TestLearnerSkillMatcher::test_ips_propensity_floor_clips_extreme_weights` |
 | 单条与拼批推理结果一致性 | 推理批次不变性（Batch Invariance）：完课率打分严格逐样本计算 | 不使用批内统计量，保证 `batch=1` 与填充后的 `batch=6` 输出逐位一致 | `src/course_feed_ranker/completion_calibrator/logit_temperature_calibrator.py:201` | `tests/test_completion_calibrator.py::TestCompletionCalibrator::test_batch_invariance_solo_vs_padded_batch_6` |
+| 退班释放与并发补位的名额唯一性 | 退班释放名额可能被新学员立刻占走、迟到撤销又使释放依据失效：必须裁定“释放先对现有候补生效”还是“保留待确认后发放”，且并发退补同一名额不能补两次 | 双策略可配（默认 `IMMEDIATE_PROMOTE` 融合事务，备选 `HOLD_CONFIRM` 持有+确认）；所有退班/占座/递补在单个 `BEGIN IMMEDIATE` 事务内完成，条件占座 `remaining_seats>0` 与条目 `WAITING` 双认领，`UNIQUE(cohort_id, receipt_no)` 兜底；迟到撤销按已提交处置裁定（已签发回执不可回滚，恢复空位或队尾重排） | `src/course_feed_ranker/waitlist_promotion/service.py` | `tests/test_waitlist_promotion.py::TestImmediateDropPromotion` `tests/test_waitlist_promotion.py::TestLateDropRevocation` `tests/test_waitlist_promotion.py::TestHoldConfirmationPolicy` `tests/test_waitlist_promotion.py::TestConcurrency` |
+| 同号重试与递补结果可核验 | 同号重试必须返回原回执，不能重复占位或改写下一位候补；已截止/停开班不再递补；递补结果需可独立核验 | `waitlist_operation_log` 以幂等键+参数指纹与业务状态同事务落盘，重放原始回执；`queue_seq` 稳定单调；截止（`now>=close_ts`）/停开状态闸门；回执 sha256 规范哈希 + 同班前驱哈希链 + 条目/释放事件联动校验，篡改即 `valid=false` | `src/course_feed_ranker/waitlist_promotion/promotion_engine.py` `src/course_feed_ranker/waitlist_promotion/service.py` | `tests/test_waitlist_promotion.py::TestImmediateDropPromotion::test_same_number_retry_returns_original_receipt_and_keeps_next_candidate` `tests/test_waitlist_promotion.py::TestClosedAndStoppedGating` `tests/test_waitlist_promotion.py::TestReceiptVerificationTamper` `tests/test_waitlist_promotion.py::TestHttpAndCliSurface::test_cli_waitlist_command_reports_all_checks_passed` |
 
 ## 4. 核心不变式与一致性约束
 
 - **版本与缓存一致性**：每次策略、词典、特征契约或权限配置发生发布或回滚，均生成确定性配置指纹并同步失效关联子系统缓存。
 - **并发写原子性**：所有状态切换均在 SQLite WAL 事务内执行版本校验与原子落盘，过期提交直接拒绝并保留错误码。
+- **候补递补唯一性与可核验性（M8）**：同一释放名额至多产生一张递补回执（`BEGIN IMMEDIATE` 序列化 + 条件占座 + 唯一回执号）；同号重试只重放原回执；递补回执构成 sha256 哈希链并与队列条目、释放事件双向联动，任何篡改可被 `verify_receipt` 检出；截止或停开班级在任何路径下都不签发递补。
 - **数值与边界稳定性**：概率归一化、方差归约与空集指标计算均经过极端值保护，确保无 `NaN` / `Inf` 或除零异常。
 
 ## 5. 运行边界与非目标范围

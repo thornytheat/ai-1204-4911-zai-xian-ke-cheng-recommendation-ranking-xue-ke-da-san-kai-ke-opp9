@@ -64,5 +64,13 @@
     "max_per_slate_subject": 2,
     "novelty_bonus": 0.04,
     "eval_top_k": 6
+  },
+  "waitlist_promotion": {
+    "default_release_policy": "IMMEDIATE_PROMOTE",
+    "hold_confirmation_seconds": 900,
+    "promote_on_seat_entry": true,
+    "max_promotions_per_cycle": 100,
+    "hold_expiry_action": "PROMOTE_NEXT",
+    "closed_statuses": ["CANCELLED", "STOPPED", "SUSPENDED", "CLOSED", "TERMINATED"]
   }
 }

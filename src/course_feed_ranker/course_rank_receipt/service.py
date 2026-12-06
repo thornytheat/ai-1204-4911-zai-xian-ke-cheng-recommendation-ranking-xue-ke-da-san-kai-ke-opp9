@@ -19,6 +19,7 @@ from course_feed_ranker.instructor_fatigue_guard.service import InstructorFatigu
 from course_feed_ranker.learner_skill_matcher.contracts import CourseSkillRequirement
 from course_feed_ranker.learner_skill_matcher.service import LearnerSkillMatcherService
 from course_feed_ranker.subject_diversity_cap.service import SubjectDiversityCapService
+from course_feed_ranker.waitlist_promotion.service import WaitlistPromotionService
 
 
 class CourseRankReceiptService:
@@ -40,6 +41,7 @@ class CourseRankReceiptService:
         self.fatigue_guard = InstructorFatigueGuardService.from_policy(policy, ledger_db=ledger_db)
         self.slot_optimizer = CohortSlotOptimizerService.from_policy(policy, ledger_db=ledger_db)
         self.diversity_cap = SubjectDiversityCapService.from_policy(policy)
+        self.waitlist = WaitlistPromotionService.from_policy(policy, ledger_db=ledger_db)
 
     def calibrate_from_pairs(self, raw_pairs: Iterable[dict[str, Any]]) -> dict[str, Any]:
         samples = self.calibrator.parse_calibration_samples(raw_pairs)
